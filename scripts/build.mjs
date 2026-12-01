@@ -1,7 +1,9 @@
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { adaptMarkdown } from "./adapt.mjs";
+import { adaptFull } from "./adapt-full.mjs";
+import { copyRuntime } from "./runtime.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const pin = JSON.parse(readFileSync(join(root, "upstream.json"), "utf8"));
@@ -22,6 +24,7 @@ const temp = mkdtempSync(join(root, ".build-"));
 try {
   const upstream = join(temp, "upstream");
   const rendered = join(temp, "rendered");
+  const browseRender = join(temp, "browse-render");
   const dist = join(temp, "dist");
   const bundle = join(dist, "bundle");
   mkdirSync(upstream);
@@ -41,6 +44,22 @@ try {
     "scripts/gen-skill-docs.ts", "--host", "opencode", "--out-dir", rendered], upstream);
 
   const source = join(rendered, ".opencode", "skills");
+  copyFileSync(join(root, "scripts/render.mjs"), join(upstream, "local-gstack-render.mjs"));
+  run([process.execPath, "--no-env-file", "--config=/dev/null",
+    "local-gstack-render.mjs", browseRender], upstream);
+  const browseSource = join(browseRender, ".opencode", "skills");
+  const inventory = readdirSync(source, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && existsSync(join(source, entry.name, "SKILL.md")))
+    .map((entry) => entry.name).sort();
+  const upstreamSkills = readdirSync(upstream, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && existsSync(join(upstream, entry.name, "SKILL.md.tmpl")));
+  const expected = new Set(["gstack", ...upstreamSkills.map((entry) => entry.name === "gstack-upgrade" ? entry.name : `gstack-${entry.name}`)]);
+  if (inventory.length !== expected.size || inventory.some((name) => !expected.has(name))) {
+    throw new Error(`OpenCode render omitted upstream skills: ${[...expected].filter((name) => !inventory.includes(name)).join(", ")}`);
+  }
+  const aliases = new Set(inventory.filter((name) => name.startsWith("gstack-")).map((name) => name.slice(7)));
+  const namespaceInvocations = (text) => text.replace(/`\/([a-z][a-z0-9-]+)(?=`| [^`\n]*`)/g,
+    (original, id) => aliases.has(id) ? `\`/gstack-${id}` : original);
   const skillFiles = {
     "gstack-qa": [
       "SKILL.md", "sections/scope.md", "sections/exploratory.md",
@@ -62,7 +81,7 @@ try {
       const relative = `${skill}/${file}`;
       const destination = join(bundle, relative);
       mkdirSync(dirname(destination), { recursive: true });
-      writeFileSync(destination, adaptMarkdown(relative, readFileSync(join(source, relative), "utf8")));
+      writeFileSync(destination, namespaceInvocations(adaptMarkdown(relative, readFileSync(join(source, relative), "utf8"))));
     }
   }
 
@@ -70,6 +89,23 @@ try {
     const destination = join(bundle, "gstack-qa", file);
     mkdirSync(dirname(destination), { recursive: true });
     writeFileSync(destination, adaptMarkdown(`gstack-qa/${file}`, readFileSync(join(upstream, "qa", file), "utf8")));
+  }
+
+  const copyMarkdown = (from, to, base) => {
+    mkdirSync(to, { recursive: true });
+    for (const item of readdirSync(from, { withFileTypes: true })) {
+      const file = join(from, item.name);
+      const target = join(to, item.name);
+      const relative = `${base}/${item.name}`;
+      if (item.isDirectory()) copyMarkdown(file, target, relative);
+      else if (item.isFile() && item.name.endsWith(".md")) {
+        writeFileSync(target, namespaceInvocations(adaptFull(relative, readFileSync(file, "utf8"))));
+      }
+    }
+  };
+  for (const skill of inventory) {
+    if (Object.hasOwn(skillFiles, skill)) continue;
+    copyMarkdown(join(browseSource, skill), join(bundle, skill), skill);
   }
 
   for (const name of ["gstack-qa-deadline", "gstack-qa-evidence"]) {
@@ -82,11 +118,19 @@ try {
   }
 
   copyFileSync(join(upstream, "LICENSE"), join(bundle, "LICENSE.gstack"));
+  copyRuntime(upstream, join(bundle, ".runtime"), bundle, inventory, adaptFull);
+  const commands = Object.fromEntries(inventory.map((skill) => {
+    const text = readFileSync(join(bundle, skill, "SKILL.md"), "utf8");
+    const header = text.slice(4, text.indexOf("\n---", 4));
+    const description = Bun.YAML.parse(header).description.trim().split("\n")[0];
+    return [skill, description];
+  }));
+  writeFileSync(join(dist, "commands.json"), JSON.stringify(commands, null, 2) + "\n");
   const metadata = { version, upstream: pin };
   writeFileSync(join(bundle, ".local-gstack.json"), JSON.stringify(metadata, null, 2) + "\n");
   rmSync(join(root, "dist"), { recursive: true, force: true });
   renameSync(dist, join(root, "dist"));
-  console.log(`Built local-gstack ${version} from gstack ${pin.tag} (${pin.commit}).`);
+  console.log(`Built ${inventory.length} skills for local-gstack ${version} from gstack ${pin.tag} (${pin.commit}).`);
 } finally {
   rmSync(temp, { recursive: true, force: true });
 }

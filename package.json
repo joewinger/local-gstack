@@ -1,7 +1,7 @@
 {
   "name": "local-gstack",
-  "version": "0.1.0",
-  "description": "Project-local gstack QA for OpenCode Browse",
+  "version": "0.2.0",
+  "description": "The full gstack skill catalog, installed per project for OpenCode Browse",
   "type": "module",
   "license": "MIT",
   "repository": {
