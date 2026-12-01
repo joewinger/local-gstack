@@ -1,0 +1,4 @@
+/dist/
+/.build-*/
+/local-gstack-*.tgz
+/node_modules/

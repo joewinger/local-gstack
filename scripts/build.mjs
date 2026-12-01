@@ -1,0 +1,92 @@
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { adaptMarkdown } from "./adapt.mjs";
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+const pin = JSON.parse(readFileSync(join(root, "upstream.json"), "utf8"));
+const { version } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+if (!Bun.YAML) throw new Error("Building upstream skills requires Bun 1.4.2 or newer.");
+if (!/^v\d+(\.\d+)+$/.test(pin.tag) || !/^[0-9a-f]{40}$/.test(pin.commit)) {
+  throw new Error("upstream.json must pin a release tag and a full commit SHA");
+}
+
+function run(args, cwd) {
+  const result = Bun.spawnSync(args, { cwd, stdout: "pipe", stderr: "pipe" });
+  if (!result.success) {
+    throw new Error(`${args[0]} failed (${result.exitCode}):\n${result.stdout.toString()}${result.stderr.toString()}`);
+  }
+}
+
+const temp = mkdtempSync(join(root, ".build-"));
+try {
+  const upstream = join(temp, "upstream");
+  const rendered = join(temp, "rendered");
+  const dist = join(temp, "dist");
+  const bundle = join(dist, "bundle");
+  mkdirSync(upstream);
+  mkdirSync(join(bundle, "bin"), { recursive: true });
+
+  const archive = join(temp, "upstream.tgz");
+  const response = await fetch(`https://codeload.github.com/garrytan/gstack/tar.gz/${pin.commit}`, {
+    signal: AbortSignal.timeout(60_000),
+  });
+  if (!response.ok) throw new Error(`Upstream download failed: HTTP ${response.status}`);
+  await Bun.write(archive, response);
+  run(["tar", "-xzf", archive, "--strip-components=1"], upstream);
+  const actualTag = `v${readFileSync(join(upstream, "VERSION"), "utf8").trim()}`;
+  if (actualTag !== pin.tag) throw new Error(`Pinned commit reports ${actualTag}; expected ${pin.tag}`);
+
+  run([process.execPath, "--no-env-file", "--config=/dev/null",
+    "scripts/gen-skill-docs.ts", "--host", "opencode", "--out-dir", rendered], upstream);
+
+  const source = join(rendered, ".opencode", "skills");
+  const skillFiles = {
+    "gstack-qa": [
+      "SKILL.md", "sections/scope.md", "sections/exploratory.md",
+      "sections/system-functional.md", "sections/browser-setup.md",
+      "sections/browser-verify.md", "sections/qa-patterns.md", "sections/test-bootstrap.md",
+      "templates/functional-report-template.md",
+    ],
+    "gstack-qa-only": ["SKILL.md", "sections/exploratory.md", "sections/reporting.md"],
+  };
+  for (const [skill, paths] of Object.entries(skillFiles)) {
+    // A new upstream section needs a conscious decision about inclusion.
+    const sections = readdirSync(join(source, skill, "sections")).sort();
+    const expected = ["preamble.md", ...paths.filter((file) => file.startsWith("sections/"))
+      .map((file) => file.slice("sections/".length))].sort();
+    if (JSON.stringify(sections) !== JSON.stringify(expected)) {
+      throw new Error(`${skill}: upstream section inventory changed: ${sections.join(", ")}`);
+    }
+    for (const file of paths) {
+      const relative = `${skill}/${file}`;
+      const destination = join(bundle, relative);
+      mkdirSync(dirname(destination), { recursive: true });
+      writeFileSync(destination, adaptMarkdown(relative, readFileSync(join(source, relative), "utf8")));
+    }
+  }
+
+  for (const file of ["references/issue-taxonomy.md", "templates/qa-report-template.md"]) {
+    const destination = join(bundle, "gstack-qa", file);
+    mkdirSync(dirname(destination), { recursive: true });
+    writeFileSync(destination, adaptMarkdown(`gstack-qa/${file}`, readFileSync(join(upstream, "qa", file), "utf8")));
+  }
+
+  for (const name of ["gstack-qa-deadline", "gstack-qa-evidence"]) {
+    const entry = join("bin", `${name}.ts`);
+    copyFileSync(join(upstream, "bin", name), join(upstream, entry));
+    const output = join(bundle, "bin", name);
+    run([process.execPath, "--no-env-file", "--config=/dev/null", "build", "--target", "bun",
+      entry, "--outfile", output], upstream);
+    chmodSync(output, 0o755);
+  }
+
+  copyFileSync(join(upstream, "LICENSE"), join(bundle, "LICENSE.gstack"));
+  const metadata = { version, upstream: pin };
+  writeFileSync(join(bundle, ".local-gstack.json"), JSON.stringify(metadata, null, 2) + "\n");
+  rmSync(join(root, "dist"), { recursive: true, force: true });
+  renameSync(dist, join(root, "dist"));
+  console.log(`Built local-gstack ${version} from gstack ${pin.tag} (${pin.commit}).`);
+} finally {
+  rmSync(temp, { recursive: true, force: true });
+}

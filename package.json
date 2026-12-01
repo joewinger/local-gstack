@@ -1,0 +1,23 @@
+{
+  "name": "local-gstack",
+  "version": "0.1.0",
+  "description": "Project-local gstack QA for OpenCode Browse",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/joewinger/local-gstack.git"
+  },
+  "bin": {
+    "local-gstack": "./bin/local-gstack.mjs"
+  },
+  "files": [
+    "bin",
+    "dist"
+  ],
+  "scripts": {
+    "build": "bun scripts/build.mjs",
+    "test": "bun test",
+    "pack": "bun pm pack"
+  }
+}
