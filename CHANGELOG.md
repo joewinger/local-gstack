@@ -19,8 +19,6 @@ section.
 - New gstack releases are tracked automatically: a passing build opens a pull
   request, and merging it publishes the release.
 
-Upgrading from 0.2.x is one last manual step; see the README.
-
 ## 0.2.1
 
 - Review, Ship, and Land and Deploy no longer call helpers from a global gstack install.
