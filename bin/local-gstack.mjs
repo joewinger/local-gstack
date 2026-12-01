@@ -282,8 +282,9 @@ function planInstall(root, pin, update, skills) {
   checkDigest(pin, current);
   if (current && (current.version !== pin.version ||
       current.upstream.commit !== pin.upstream.commit || current.upstream.tag !== pin.upstream.tag) && !update) {
-    throw new Error(`This repo pins local-gstack ${current.version} (${current.upstream.tag}). ` +
-      `Use that package version or run install --update intentionally.`);
+    throw new Error(`This repo pins local-gstack ${current.version} (${current.upstream.tag}), but ${pin.version} is in node_modules. ` +
+      `If you pulled a new pin, run bun install --frozen-lockfile first. To change the pin, run local-gstack upgrade ` +
+      `(or install --update after changing package.json yourself).`);
   }
   const target = join(root, skillPath);
   const installed = stat(target);
@@ -401,11 +402,34 @@ function install(root, work, pin, update, skills, manifest) {
   console.log(`Installed ${Object.keys(skills).length} OpenCode skills from local-gstack ${pin.version} (${pin.upstream.tag}) in ${root}.`);
 }
 
+function gitRoot() {
+  const git = spawnSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" });
+  if (git.error) throw git.error;
+  if (git.status !== 0) throw new Error("Run local-gstack inside a Git working tree.");
+  return git.stdout.replace(/\n$/, "");
+}
+
+function upgradeOptions(args) {
+  const options = { check: false, to: undefined };
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === "--check") options.check = true;
+    else if (args[i] === "--to" && /^\d+\.\d+\.\d+$/.test(args[i + 1] ?? "")) options.to = args[++i];
+    else throw new Error("Usage: local-gstack upgrade [--check] [--to X.Y.Z]");
+  }
+  return options;
+}
+
 try {
   requireBun();
-  const args = process.argv.slice(2).join(" ");
+  const argv = process.argv.slice(2);
+  const args = argv.join(" ");
   if (args === "--help" || args === "-h") {
-    console.log("Usage: local-gstack [install [--update | --recover] | --version | --help]");
+    console.log("Usage: local-gstack [install [--update | --recover] | upgrade [--check] [--to X.Y.Z] | --version | --help]");
+  } else if (argv[0] === "upgrade") {
+    const options = upgradeOptions(argv.slice(1));
+    const { upgrade } = await import("./upgrade.mjs");
+    const packageJson = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+    await upgrade(gitRoot(), packageJson, options);
   } else if (args === "install --recover" || args === "--recover") {
     await withRepoLock((root, work) => console.log(recoverTransaction(root, work)));
   } else if (["", "install", "install --update", "--version"].includes(args)) {

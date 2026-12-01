@@ -131,39 +131,120 @@ fixture adjacent. Do not overwrite an unrelated skill. Verify the installed
 file and report its name, invocation and evidence. Discard the staging
 files on cancellation. This publishes an OpenCode skill, with no separate
 browser-script registry or test command.`],
-  "gstack-upgrade": ["Check and upgrade the repository's pinned local-gstack release", `
-## Step 1: Identify the install
+  "gstack-upgrade": ["Upgrade this repo's local-gstack to the latest release, or check for one", `
+Run local-gstack's commands from the directory whose \`package.json\` lists
+local-gstack, usually the repo root.
 
-From the Git root, read \`package.json\` and \`local-gstack.lock.json\` to find
-the pinned local-gstack version and upstream tag/commit. Check the generated
-install metadata and inspect \`git status --short\` for local changes in the
-files the upgrade would affect.
+## Standalone: /gstack-upgrade
 
-## Step 2: Check the release
+- **Check only** ("any updates?", \`--check\`): run
+  \`bun run local-gstack upgrade --check\`, report the result, change nothing.
+- **A specific version:** run \`bun run local-gstack upgrade --to X.Y.Z\`.
+- **Otherwise** the user asked to upgrade: run \`bun run local-gstack upgrade\`
+  without asking again, then go to "Step 3: Show what's new". If it says the
+  repo is already on the latest release, say so.
 
-Look up the published local-gstack GitHub releases. Compare their exact
-versions, upstream pins, and release notes to this project's pin. Treat a
-failed check as unknown. For a check-only request, report the comparison
-and stop. For an upgrade, name the exact release tarball, changes and
-affected files; obtain approval before replacing a pin.
+If it reports unknown arguments, node_modules holds an older local-gstack than
+the repo pins: run \`bun install --frozen-lockfile\` and try again.
 
-## Step 3: Update the project
+## Inline upgrade flow
 
-From the project root, run \`bun remove local-gstack\`, then
-\`bun add --dev --exact "<approved release tarball URL>"\` if local-gstack was in
-\`devDependencies\` (omit \`--dev\` when it was in \`dependencies\`). Adding a new
-tarball URL without removing the old one leaves both in \`bun.lock\`. Preserve
-unrelated local edits. Then run
-\`bun run local-gstack install --update\`. This workflow updates the current project.
+Skill preambles send you here when the update check prints
+\`UPGRADE_AVAILABLE <old> <new>\`.
 
-## Step 4: Verify and resume
+### Step 1: Ask, or upgrade automatically
 
-Run \`bun run local-gstack --version\` and compare it, \`local-gstack.lock.json\`
-and \`.opencode/skills/local-gstack/.local-gstack.json\` against the approved
-version. If an install was interrupted, run \`bun run local-gstack install --recover\`
-and report its result. Report changed files
-and any failed checks. Summarize the release changes and resume the calling
-workflow only after reporting the outcome.`],
+\`\`\`bash
+GSTACK_BIN="$(git rev-parse --show-toplevel)/.opencode/skills/local-gstack/.runtime/bin"
+_AUTO=""
+[ "\${GSTACK_AUTO_UPGRADE:-}" = "1" ] && _AUTO="true"
+[ -z "$_AUTO" ] && _AUTO=$("$GSTACK_BIN/gstack-config" get auto_upgrade 2>/dev/null || true)
+echo "AUTO_UPGRADE=$_AUTO"
+\`\`\`
+
+If \`AUTO_UPGRADE=true\` or \`AUTO_UPGRADE=1\`, don't ask: say "Auto-upgrading
+local-gstack v{old} → v{new}..." and go to Step 2.
+
+Otherwise ask with the question tool: "local-gstack **v{new}** is available
+(this repo is on v{old}). Upgrade now?" Options: "Yes, upgrade now",
+"Always keep me up to date", "Not now", "Never ask again".
+
+- **Yes, upgrade now:** go to Step 2.
+- **Always keep me up to date:** run
+  \`"$GSTACK_BIN/gstack-config" set auto_upgrade true\`, tell the user
+  "Auto-upgrade is on for this repo," then go to Step 2.
+- **Not now:** snooze this version (24 hours, then 48 hours, then a week),
+  tell the user when the next reminder comes, and continue the original skill
+  without mentioning the upgrade again:
+
+  \`\`\`bash
+  STATE="$(git rev-parse --show-toplevel)/.gstack/local-gstack"
+  mkdir -p "$STATE"
+  _NEW="{new}"
+  _LEVEL=0
+  if [ -f "$STATE/update-snoozed" ] && [ "$(awk '{print $1}' "$STATE/update-snoozed")" = "$_NEW" ]; then
+    _LEVEL=$(awk '{print $2}' "$STATE/update-snoozed")
+    case "$_LEVEL" in ''|*[!0-9]*) _LEVEL=0 ;; esac
+  fi
+  _LEVEL=$((_LEVEL + 1))
+  [ "$_LEVEL" -gt 3 ] && _LEVEL=3
+  echo "$_NEW $_LEVEL $(date +%s)" > "$STATE/update-snoozed"
+  echo "SNOOZE_LEVEL=$_LEVEL"
+  \`\`\`
+
+- **Never ask again:** run \`"$GSTACK_BIN/gstack-config" set update_check false\`.
+  Tell the user update checks are off for this repo and that
+  \`.opencode/skills/local-gstack/.runtime/bin/gstack-config set update_check true\`
+  turns them back on. Continue the original skill.
+
+### Step 2: Upgrade
+
+\`\`\`bash
+bun run local-gstack upgrade --to {new}
+\`\`\`
+
+It updates the local-gstack entry in \`package.json\` and \`bun.lock\`, installs
+the new skills, and records the upgrade for the next skill start. If it
+fails, it restores \`package.json\` and \`bun.lock\`: show the error, say the
+repo stays on v{old}, and continue the original skill.
+
+### Step 3: Show what's new
+
+From the release notes it prints, summarize up to five user-facing changes:
+
+\`\`\`
+local-gstack v{new} — upgraded from v{old}!
+
+What's new:
+- [change]
+\`\`\`
+
+Then list the files it says to commit, so teammates get the same version.
+Don't commit unless the user asks.
+
+### Step 4: Continue
+
+Continue the skill the user invoked. Skills loaded from now on use the new
+version.
+
+## Repo pin changed
+
+The update check printed \`LOCAL_GSTACK_OUT_OF_SYNC <installed> <pinned>\`: the
+repo now pins v{pinned}, usually after pulling a teammate's upgrade, but
+v{installed} is installed here. Tell the user, then run:
+
+\`\`\`bash
+bun install --frozen-lockfile && bun run local-gstack
+\`\`\`
+
+This installs the version the repo already pins and changes no tracked files.
+If it fails, show the error and continue on v{installed}. Then continue the
+original skill.
+
+## Recovery
+
+If an install was interrupted, \`bun run local-gstack install --recover\` rolls
+it back or finishes it.`],
   "gstack-make-pdf": ["Prepare publication-quality documents from Markdown", `
 ## Step 1: Choose the document and appearance
 

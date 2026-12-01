@@ -6,11 +6,13 @@ import { adaptFull } from "./adapt-full.mjs";
 import { browserSkills } from "./browser-skills.mjs";
 import { copyRuntime } from "./runtime.mjs";
 import { bundleSha256 } from "../bin/bundle-integrity.mjs";
+import { releaseSource } from "../bin/releases.mjs";
 import { assertSkillSectionReferences, namespaceSkillInvocations, withOpenCodeSections } from "./skill-references.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const pin = JSON.parse(readFileSync(join(root, "upstream.json"), "utf8"));
-const { version } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+const packageJson = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+const { version } = packageJson;
 if (!Bun.YAML) throw new Error("Building upstream skills requires Bun 1.4.2 or newer.");
 if (!/^v\d+(\.\d+)+$/.test(pin.tag) || !/^[0-9a-f]{40}$/.test(pin.commit)) {
   throw new Error("upstream.json must pin a release tag and a full commit SHA");
@@ -136,6 +138,12 @@ try {
   const qaSlug = join(bundle, ".runtime", "bin", "gstack-qa-slug");
   writeFileSync(qaSlug, adaptQaSlug(readFileSync(join(upstream, "bin", "gstack-slug"), "utf8")));
   chmodSync(qaSlug, 0o755);
+  // Skill start checks this package's own releases instead of upstream gstack's.
+  const updateCheck = join(bundle, ".runtime", "bin", "gstack-update-check");
+  run([process.execPath, "--no-env-file", "--config=/dev/null", "build", "--target", "bun",
+    join(root, "scripts", "update-check.mjs"), "--outfile", updateCheck,
+    "--define", `LOCAL_GSTACK_RELEASES=${JSON.stringify(releaseSource(packageJson.repository))}`], root);
+  chmodSync(updateCheck, 0o755);
   const commands = Object.fromEntries(inventory.map((skill) => {
     const text = readFileSync(join(bundle, skill, "SKILL.md"), "utf8");
     const header = text.slice(4, text.indexOf("\n---", 4));

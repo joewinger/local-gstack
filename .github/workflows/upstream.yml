@@ -101,4 +101,4 @@ jobs:
           fi
           gh workflow run check.yml --ref "$BRANCH"
           gh pr create --base "$BASE_BRANCH" --head "$BRANCH" --title "Update gstack to $TAG" \
-            --body "Build, tests and packaged installs passed on macOS and Linux. Upstream: https://github.com/garrytan/gstack/releases/tag/$TAG"
+            --body "Build, tests and packaged installs passed on macOS and Linux. Upstream: https://github.com/garrytan/gstack/releases/tag/$TAG. Merging publishes local-gstack v$VERSION, which repos pick up through /gstack-upgrade."

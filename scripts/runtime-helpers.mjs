@@ -178,8 +178,9 @@ safe_rm_worktree() {
 
   patchRuntimeFile(destination, "bin/gstack-skill-start", [
     ['echo "SKILL_PREFIX: $_SKILL_PREFIX"', 'echo "SKILL_PREFIX: true"'],
-    [/_UPD=""\nif \[ "\$_NO_HUMAN" != "yes" \]; then[\s\S]*?\nfi\n/, '_UPD=""\n'],
-    [/^_UPDATE_CHECK=.*$/m, "_UPDATE_CHECK=false"],
+    // gstack-update-check is local-gstack's own (scripts/update-check.mjs).
+    ['read \\`$_ROOT_DIR/gstack-upgrade/SKILL.md\\` and follow the "Inline upgrade flow" (auto-upgrade if configured, otherwise AskUserQuestion with 4 options, write snooze state if declined). If it shows \\`JUST_UPGRADED <from> <to>\\`: print "Running gstack v{to} (just updated!)".',
+      'read \\`$_ROOT_DIR/../gstack-upgrade/SKILL.md\\` and follow its "Inline upgrade flow" (auto-upgrade if configured, otherwise AskUserQuestion with 4 options, write snooze state if declined). If it shows \\`LOCAL_GSTACK_OUT_OF_SYNC <installed> <pinned>\\`: read the same file and follow its "Repo pin changed" section. If it shows \\`JUST_UPGRADED <from> <to>\\`: print "Running local-gstack v{to} (just updated!)".'],
     [/^if \[ -f "\$HOME\/\.gstack-artifacts-remote\.txt" \]; then\n[\s\S]*?^fi$/m,
       '_BRAIN_REMOTE_FILE="$_GH/.gstack-artifacts-remote.txt"'],
     ['if command -v jq >/dev/null 2>&1 && [ -f "$HOME/.claude.json" ]',
@@ -188,8 +189,8 @@ safe_rm_worktree() {
     [/\\`(\$_(?:BIN\/gstack-config|BRAIN_CONFIG_BIN))(?= set )/g, '\\`"$1"'],
     ['for _PF in $(find "$_GH/analytics" -maxdepth 1 -name \'.pending-*\' 2>/dev/null); do',
       'for _PF in "$_GH"/analytics/.pending-*; do'],
-    ['the update check asks GitHub for the latest version about hourly (\\`gstack-config set update_check false\\`), and outside reviews send code',
-      'outside reviews send code'],
+    ['the update check asks GitHub for the latest version about hourly',
+      'the update check asks GitHub for the latest local-gstack release about hourly'],
     ['If A/B and \\`~/.gstack/.git\\` is missing', 'If A/B and \\`$_GH/.git\\` is missing'],
   ]);
   patchRuntimeFile(destination, "bin/gstack-paths", [

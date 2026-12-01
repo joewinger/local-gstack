@@ -26,7 +26,7 @@ QA can run without a browser connection.
 From the project:
 
 ```sh
-bun add --dev --exact https://github.com/joewinger/local-gstack/releases/download/v0.2.1/local-gstack-0.2.1.tgz
+bun add --dev --exact https://github.com/joewinger/local-gstack/releases/download/v0.3.0/local-gstack-0.3.0.tgz
 bun run local-gstack
 ```
 
@@ -45,18 +45,38 @@ for generated files and gstack's state in `.gstack/`. Commit the pin,
 `.gitignore`, `package.json` and `bun.lock`. On a fresh clone or worktree, run
 `bun install --frozen-lockfile` and `bun run local-gstack`.
 
-To upgrade, swap the tarball and allow the pin to change:
+## Upgrade
+
+Like upstream gstack, skills check for a newer release when they start and
+offer to upgrade: now, always automatically, not now (asks again in a day,
+then two, then a week) or never. You can also run `/gstack-upgrade` in
+OpenCode, or from the shell:
+
+```sh
+bun run local-gstack upgrade           # latest release
+bun run local-gstack upgrade --check   # report only
+bun run local-gstack upgrade --to X.Y.Z
+```
+
+The upgrade points `package.json` at the new release tarball, updates
+`bun.lock`, installs the new skills and prints the release notes. If any step
+fails, it restores `package.json` and `bun.lock` and leaves the repo on its
+current version. Commit the files it lists. When a teammate pulls that commit,
+their next skill start notices the new pin and runs
+`bun install --frozen-lockfile && bun run local-gstack`.
+
+The installer replaces only files it generated; your own commands and ignore
+rules are left alone. If an install is interrupted,
+`bun run local-gstack install --recover` rolls it back or finishes it.
+
+Upgrading from 0.2.x is a one-time manual step, since those versions don't
+have the upgrade command:
 
 ```sh
 bun remove local-gstack
-bun add --dev --exact https://github.com/joewinger/local-gstack/releases/download/vX.Y.Z/local-gstack-X.Y.Z.tgz
+bun add --dev --exact https://github.com/joewinger/local-gstack/releases/download/v0.3.0/local-gstack-0.3.0.tgz
 bun run local-gstack install --update
 ```
-
-Removing first keeps the old URL out of `bun.lock`. The installer replaces
-only files it generated; your own commands and ignore rules are left alone.
-If an install is interrupted, `bun run local-gstack install --recover` rolls
-it back or finishes it.
 
 ## What's different from upstream
 
@@ -75,8 +95,10 @@ it back or finishes it.
   print-ready HTML and hands the final Save as PDF to you.
   `/gstack-design-motion` records in real time, not frame by frame.
 - **State and privacy:** gstack's state, plans, reports and design API keys go
-  in `.gstack/local-gstack/`, inside the repo. There are no update checks, and
-  telemetry stays off unless you turn it on for this project.
+  in `.gstack/local-gstack/`, inside the repo. Update checks ask GitHub for
+  local-gstack's latest release, not upstream gstack's, about once an hour;
+  `.opencode/skills/local-gstack/.runtime/bin/gstack-config set update_check false`
+  turns them off. Telemetry stays off unless you turn it on for this project.
 - **Safety skills:** `/gstack-careful`, `/gstack-freeze` and `/gstack-guard` are
   advisory in OpenCode; the installer registers no hooks.
 - **Other tools:** skills that call Codex, Claude Code, Capy, Ubicloud, GBrain
@@ -100,10 +122,11 @@ bun pm pack
 
 Twice a week, a workflow checks for a new stable gstack release. When it finds
 one, it bumps the patch version and runs the build, tests and a packed install
-on macOS and Linux. If those pass, it opens a PR. To release, merge the PR,
-rebuild and pack, then publish a `v<version>` GitHub release with the tarball
-attached. Releases are immutable, and the installer checks each bundle against
-its recorded checksum.
+on macOS and Linux. If those pass, it opens a PR. Merging it releases: when
+`package.json` on `main` has a version with no release yet, a workflow runs
+the same checks, packs the tarball and publishes `v<version>`, and repos see
+it at their next skill start. Releases are immutable, and the installer checks
+each bundle against its recorded checksum.
 
 gstack is MIT-licensed by Garry Tan. Its license is included in the package
 and installed bundle.

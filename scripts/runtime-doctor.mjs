@@ -99,7 +99,6 @@ _dc_check_upstream_component() {
     ["install Bun $GSTACK_BUN_TESTED with the checksum-verified recipe in $SRC/bin/gstack-capy-install (or: bun upgrade), then cd $SRC && ./setup",
       "install or upgrade Bun to $GSTACK_BUN_TESTED or newer (https://bun.sh)"],
     ["(bin/gstack-capy-install installs gstack's verified Bun alongside when a pin names it)", ""],
-    ["update_check=$(_dc_cfg update_check true)", "update_check=off (managed by local-gstack)"],
     ['  head=$(git -C "$ROOT_REAL" rev-parse --short HEAD 2>/dev/null | clamp \'0-9a-f\' 12)',
       `  head=$(sed -n 's/^[[:space:]]*"commit":[[:space:]]*"\\([0-9a-f]\\{40\\}\\)".*$/\\1/p' "$ROOT/../.local-gstack.json" 2>/dev/null | head -1)`],
     [/  target=\$\(git -C "\$ROOT_REAL" rev-parse --verify[\s\S]*?\n\}/, `  case "$want" in

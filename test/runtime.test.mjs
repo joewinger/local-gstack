@@ -145,7 +145,7 @@ test("QA resolves the plan writer's project bucket without writing state", () =>
 test("ordinary runtime state and explicitly saved design keys stay local", () => {
   const start = success(join(runtime, "bin/gstack-skill-start"), ["--skill", "build-check"], { GSTACK_SESSION_KIND: "unattended" });
   assert.match(start, /^TELEMETRY: off$/m);
-  assert.match(start, /^UPDATE_CHECK: false$/m);
+  assert.match(start, /^UPDATE_CHECK: true$/m);
   const paths = join(runtime, "bin/gstack-paths");
   assert.equal(success(paths, ["--get", "GSTACK_STATE_ROOT"]), state);
   assert.equal(success(paths, ["--get", "PLAN_ROOT"]), join(state, "plans"));
