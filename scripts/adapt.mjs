@@ -289,12 +289,27 @@ function adaptExploration(text) {
   return text.replaceAll("`bun DEADLINE_TOOL ", "`DEADLINE_TOOL ").replaceAll("`bun EVIDENCE_TOOL ", "`EVIDENCE_TOOL ");
 }
 
+function adaptWorstCase(text) {
+  text = replaceOnce(text, "and RTL when the app supports them (a dark theme, an RTL locale or `dir` handling).\n",
+    "and RTL when the app supports them (a dark theme, an RTL locale or `dir` handling).\n" +
+    "Set each size with `browse.emulate` in an owned tab (`viewport: {width, height,\n" +
+    "deviceScaleFactor}`) and reset the emulation when done.\n");
+  text = replaceBetween(text, "Dark without an app toggle:", "RTL without a locale switch:",
+    "Dark without an app toggle: `browse.emulate` with `colorScheme: \"dark\"`.\n");
+  // The runtime's design-lint renders pages with gstack's own browser, which
+  // local-gstack doesn't include; the Browse checks above cover the states.
+  return replaceBetween(text, "Lint each URL-reachable state.", "## 5. Report\n",
+    "Record \"design-lint not run: OpenCode Browse checks only\" for every state; the\n" +
+    "runtime's design-lint cannot render pages without gstack's own browser.\n\n");
+}
+
 export function adaptMarkdown(file, text) {
   try {
     if (file === "gstack-qa/SKILL.md") text = adaptEntry(text, false);
     if (file === "gstack-qa-only/SKILL.md") text = adaptEntry(text, true);
     if (file.endsWith("/sections/preamble.md")) text = adaptPreamble(text);
     if (file.endsWith("/sections/exploratory.md")) text = adaptExploration(text);
+    if (file.endsWith("/sections/worst-case.md")) text = adaptWorstCase(text);
     if (file.endsWith("/sections/browser-setup.md")) {
       replaceOnce(text, "# Browser setup\n", "");
       text = browserSetup;

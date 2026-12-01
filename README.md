@@ -26,7 +26,7 @@ QA can run without a browser connection.
 From the project:
 
 ```sh
-bun add --dev --exact https://github.com/joewinger/local-gstack/releases/download/v0.3.0/local-gstack-0.3.0.tgz
+bun add --dev --exact https://github.com/joewinger/local-gstack/releases/download/v0.3.1/local-gstack-0.3.1.tgz
 bun run local-gstack
 ```
 

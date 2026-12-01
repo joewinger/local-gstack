@@ -71,7 +71,7 @@ try {
       "SKILL.md", "sections/preamble.md", "sections/scope.md", "sections/exploratory.md",
       "sections/system-functional.md", "sections/browser-setup.md",
       "sections/browser-verify.md", "sections/qa-patterns.md", "sections/test-bootstrap.md",
-      "templates/functional-report-template.md",
+      "sections/worst-case.md", "templates/functional-report-template.md",
     ],
     "gstack-qa-only": ["SKILL.md", "sections/preamble.md", "sections/exploratory.md", "sections/reporting.md"],
   };
@@ -91,7 +91,7 @@ try {
     }
   }
 
-  for (const file of ["references/issue-taxonomy.md", "templates/qa-report-template.md"]) {
+  for (const file of ["references/issue-taxonomy.md", "references/worst-case-values.md", "templates/qa-report-template.md"]) {
     const destination = join(bundle, "gstack-qa", file);
     mkdirSync(dirname(destination), { recursive: true });
     writeFileSync(destination, adaptMarkdown(`gstack-qa/${file}`, readFileSync(join(upstream, "qa", file), "utf8")));

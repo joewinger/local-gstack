@@ -4,6 +4,13 @@ Each release's notes are its section here, if it has one, followed by the
 upstream gstack releases it picks up. Releases that only update gstack need no
 section.
 
+## 0.3.1
+
+- `/gstack-qa worst-case` and `/gstack-qa-only worst-case` check sizes, zoom
+  and dark mode with OpenCode Browse. They skip gstack's design-lint, which
+  needs gstack's own browser, and say so in the report.
+- Design Shotgun's new live mode checks each version in OpenCode Browse.
+
 ## 0.3.0
 
 - `/gstack-upgrade`, or `bun run local-gstack upgrade`, upgrades the repo to the
