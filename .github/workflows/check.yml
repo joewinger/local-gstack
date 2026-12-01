@@ -1,18 +1,68 @@
 name: Check
 
-on: [push, pull_request]
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      upstream_tag:
+        type: string
+      upstream_commit:
+        type: string
+      package_version:
+        type: string
+      base_revision:
+        type: string
 
 permissions:
   contents: read
 
 jobs:
   install:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.base_revision || github.ref }}
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.2
+      - name: Apply candidate pins
+        if: inputs.upstream_tag != ''
+        env:
+          UPSTREAM_TAG: ${{ inputs.upstream_tag }}
+          UPSTREAM_COMMIT: ${{ inputs.upstream_commit }}
+          PACKAGE_VERSION: ${{ inputs.package_version }}
+        run: |
+          jq -n --arg tag "$UPSTREAM_TAG" --arg commit "$UPSTREAM_COMMIT" \
+            '{tag: $tag, commit: $commit}' > upstream.json
+          jq --arg version "$PACKAGE_VERSION" '.version = $version' package.json > package.next.json
+          mv package.next.json package.json
       - run: bun run build
       - run: bun test
       - run: bun pm pack
+      - name: Install the packed release in a clean project
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(jq -r .version package.json)
+          archive="$PWD/local-gstack-$version.tgz"
+          expected=$(jq 'length' dist/commands.json)
+          project=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/local gstack.XXXXXXXX")
+          trap 'rm -rf "$project"' EXIT
+          cd "$project"
+          git init -q
+          bun add --dev --exact "$archive"
+          bun run local-gstack
+          bun install --frozen-lockfile
+          bun run local-gstack
+          test "$(find .opencode/commands -name '*.md' | wc -l | tr -d ' ')" = "$expected"
+          test -x .opencode/skills/local-gstack/.runtime/bin/gstack-paths
+          jq -e --arg version "$version" \
+            '.version == $version and (.bundleSha256 | test("^[0-9a-f]{64}$"))' local-gstack.lock.json

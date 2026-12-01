@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,7 +12,7 @@ afterEach(() => {
 });
 
 function fixture() {
-  const root = mkdtempSync(join(tmpdir(), "local-gstack-test-"));
+  const root = mkdtempSync(join(realpathSync(tmpdir()), "local-gstack-test-"));
   const cwd = join(root, "repo with spaces");
   const home = join(root, "home");
   roots.push(root);
@@ -50,8 +50,9 @@ test("installs the complete OpenCode catalog and local runtime in a clean repo",
   expect(readdirSync(bundle).sort()).toEqual(
     [".local-gstack.json", ".runtime", "LICENSE.gstack", "bin", ...commands].sort(),
   );
-  expect(readFileSync(join(cwd, "local-gstack.lock.json"), "utf8"))
-    .toBe(readFileSync(join(bundle, ".local-gstack.json"), "utf8"));
+  const pin = readFileSync(join(cwd, "local-gstack.lock.json"), "utf8");
+  expect(pin).toBe(readFileSync(join(bundle, ".local-gstack.json"), "utf8"));
+  expect(JSON.parse(pin).bundleSha256).toMatch(/^[0-9a-f]{64}$/);
   expect(readFileSync(join(cwd, ".gitignore"), "utf8").match(/local-gstack generated/g)).toHaveLength(1);
   expect(readFileSync(join(cwd, ".gitignore"), "utf8")).toStartWith("/existing/\n");
   for (const skill of commands) {
@@ -69,6 +70,12 @@ test("installs the complete OpenCode catalog and local runtime in a clean repo",
   expect(existsSync(join(bundle, ".runtime/bin/gstack-browser-ensure"))).toBe(false);
   expect(existsSync(join(bundle, ".runtime/bin/gstack-motion-capture.ts"))).toBe(false);
   const runtime = join(bundle, ".runtime");
+  for (const phase of ["ceo", "design", "devex", "eng"]) {
+    const sections = join(runtime, `plan-${phase}-review/sections`);
+    const manifest = JSON.parse(readFileSync(join(sections, "manifest.json"), "utf8"));
+    const checklist = manifest.sections.find((section) => section.runner_only).file;
+    expect(readFileSync(join(sections, checklist), "utf8").trim()).not.toBe("");
+  }
   const paths = run([join(runtime, "bin/gstack-paths"), "--get", "GSTACK_STATE_ROOT"], subdir);
   expect(paths).toMatchObject({ code: 0 });
   expect(paths.out.trimEnd()).toBe(join(cwd, ".gstack/local-gstack"));
@@ -85,7 +92,7 @@ test("installs the complete OpenCode catalog and local runtime in a clean repo",
   expect(capture).toMatchObject({ code: 0 });
   expect(capture.out + capture.err).toContain('"status":"complete"');
   expect(readdirSync(home)).toEqual(initialHome);
-});
+}, 30_000);
 
 test("requires explicit permission to change the project's pin", () => {
   const { cwd, install } = fixture();

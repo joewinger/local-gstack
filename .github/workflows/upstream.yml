@@ -6,26 +6,29 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 concurrency:
   group: upstream-release
 
 jobs:
-  update:
+  discover:
     runs-on: ubuntu-latest
-    env:
-      GH_TOKEN: ${{ github.token }}
+    outputs:
+      tag: ${{ steps.pin.outputs.tag }}
+      commit: ${{ steps.pin.outputs.commit }}
+      version: ${{ steps.pin.outputs.version }}
+      branch: ${{ steps.pin.outputs.branch }}
+      base: ${{ steps.pin.outputs.base }}
     steps:
       - uses: actions/checkout@v6
         with:
           ref: ${{ github.event.repository.default_branch }}
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.4.2
+          persist-credentials: false
       - name: Find an untracked upstream release
-        id: upstream
+        id: pin
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           tag=$(gh release view --repo garrytan/gstack --json tagName --jq .tagName)
@@ -39,30 +42,63 @@ jobs:
           fi
           commit=$(gh api "repos/garrytan/gstack/commits/$tag" --jq .sha)
           [[ "$commit" =~ ^[0-9a-f]{40}$ ]]
-          jq -n --arg tag "$tag" --arg commit "$commit" '{tag: $tag, commit: $commit}' > upstream.json
-          printf 'tag=%s\nbranch=%s\n' "$tag" "$branch" >> "$GITHUB_OUTPUT"
-      - name: Build and verify the candidate
-        if: steps.upstream.outputs.tag != ''
-        run: |
-          bun run build
-          bun test
-      - name: Open an update pull request
-        if: steps.upstream.outputs.tag != ''
+          version=$(jq -r '.version | split(".") | .[2] |= (tonumber + 1 | tostring) | join(".")' package.json)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          printf 'tag=%s\ncommit=%s\nversion=%s\nbranch=%s\nbase=%s\n' \
+            "$tag" "$commit" "$version" "$branch" "$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  verify:
+    needs: discover
+    if: needs.discover.outputs.tag != ''
+    uses: ./.github/workflows/check.yml
+    with:
+      upstream_tag: ${{ needs.discover.outputs.tag }}
+      upstream_commit: ${{ needs.discover.outputs.commit }}
+      package_version: ${{ needs.discover.outputs.version }}
+      base_revision: ${{ needs.discover.outputs.base }}
+
+  propose:
+    needs: [discover, verify]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.discover.outputs.base }}
+      - name: Push candidate and open pull request
         env:
-          TAG: ${{ steps.upstream.outputs.tag }}
-          BRANCH: ${{ steps.upstream.outputs.branch }}
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.discover.outputs.tag }}
+          COMMIT: ${{ needs.discover.outputs.commit }}
+          VERSION: ${{ needs.discover.outputs.version }}
+          BRANCH: ${{ needs.discover.outputs.branch }}
+          BASE_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git fetch origin "$BASE_BRANCH"
+          if [[ $(git rev-parse FETCH_HEAD) != "$(git rev-parse HEAD)" ]]; then
+            echo "::notice::The default branch advanced during verification. Retry from the new head."
+            exit 0
+          fi
+          jq -n --arg tag "$TAG" --arg commit "$COMMIT" '{tag: $tag, commit: $commit}' > upstream.json
+          jq --arg version "$VERSION" '.version = $version' package.json > package.next.json
+          mv package.next.json package.json
           if git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null; then
             git fetch origin "$BRANCH"
             git show FETCH_HEAD:upstream.json | cmp upstream.json -
+            git show FETCH_HEAD:package.json | cmp package.json -
           else
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
             git switch -c "$BRANCH"
-            git add upstream.json
+            git add upstream.json package.json
+            git diff --cached --check
             git commit -m "chore: update gstack to $TAG"
             git push origin "$BRANCH"
           fi
-          gh pr create --head "$BRANCH" --title "Update gstack to $TAG" \
-            --body "The pinned OpenCode render and clean-repo install tests passed. Upstream: https://github.com/garrytan/gstack/releases/tag/$TAG"
+          gh workflow run check.yml --ref "$BRANCH"
+          gh pr create --base "$BASE_BRANCH" --head "$BRANCH" --title "Update gstack to $TAG" \
+            --body "Build, tests and packaged installs passed on macOS and Linux. Upstream: https://github.com/garrytan/gstack/releases/tag/$TAG"
