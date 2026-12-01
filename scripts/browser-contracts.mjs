@@ -77,7 +77,7 @@ Include navigation timings if available. Cite observed values in the audit.`);
 a login wall (often \`/login\`, \`/signin\`, \`/auth\` or \`/sso\`), use
 \`browse.handoff\` and wait for the user to sign in. Verify the resulting
 account/page before continuing. Never type or copy credentials.`);
-    text = cut(text, "Walk 2-3 key user flows", "Evaluate:", `Walk 2–3 key user flows and evaluate the feel. Keep a snapshot before
+    text = cut(text, "Walk 2-3 key user flows", "Evaluate response feel", `Walk 2–3 key user flows and evaluate the feel. Keep a snapshot before
 and after each approved action, use fresh refs for clicks or input, and
 verify explicit expected text, URL or state with \`browse.wait_for\`.
 Capture \`flow-<name>-step-1.png\` and \`flow-<name>-result.png\` under
@@ -92,11 +92,12 @@ actions within the user's approved scope.`);
       '`browse.eval` with `() => getComputedStyle(document.querySelector("h1")).textWrap` when an H1 is present');
     text = text.replace('`await pg.evaluate(() => matchMedia("(prefers-reduced-motion: reduce)").matches)`',
       '`browse.emulate` with reduced motion, then inspect the rendered behavior');
-    text = cut(text, "Re-run the Phase 3 read script on the affected page", "Take **before/after screenshot pair**", `Repeat the Phase 3 Browse check on the affected page. Save a full-page
+    text = cut(text, "Re-run the Phase 3 read script on the affected page", "### 8e. Classify", `Repeat the Phase 3 Browse check on the affected page. Save a full-page
 PNG at \`$REPORT_DIR/screenshots/finding-NNN-after.png\` and inspect it
 next to the before shot. Compare actual console entries with the
 baseline; a new critical error is a regression. If the screenshot or
-console observation is unavailable, state which evidence is pending.`);
+console observation is unavailable, state which evidence is pending.
+Every fix gets a **before/after screenshot pair**.`);
   }
   if (file === "gstack-design-review/sections/craft-audit.md") {
     text = cut(text, "With a URL, save the page", "\n", `With a URL, use the inspected OpenCode Browse tab and the installed
@@ -136,6 +137,14 @@ then call \`browse.screenshot\` with \`fullPage: true\` and path
 \`$_DESIGN_DIR/current.png\`. Inspect the image at the returned path so the
 user sees what you're evolving from. If the capture is unavailable, ask
 for a user-provided screenshot or mark the evolve evidence blocked.`);
+    // Live mode (sections/live-variants.md, inlined for OpenCode).
+    text = change(text, "Open the page (Aside, or `$B` when Aside is not ready). For each version: it renders,\n" +
+      "the console has no errors, and its number key shows it. Save one screenshot per version\n" +
+      "to `$_DESIGN_DIR/V<n>.png` and Read each.",
+    "Open the page in OpenCode Browse, with `browse.console` started before the load. For\n" +
+      "each version: it renders, the console has no errors, and its number key shows it. Save\n" +
+      "one screenshot per version with `browse.screenshot` at path `$_DESIGN_DIR/V<n>.png` and\n" +
+      "read each image at the returned path.");
   }
   if (file === "gstack-devex-review/SKILL.md") {
     text = change(text, "One `aside repl` script per flow, each re-opening from the URL.",

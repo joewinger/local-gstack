@@ -368,8 +368,11 @@ export function adaptFull(file, markdown) {
   }
   const forbidden = text.match(oldBrowser) ?? text.match(oldBrowserOutput);
   if (forbidden) {
+    const lines = text.split("\n");
     const line = text.slice(0, forbidden.index).split("\n").length;
-    throw new Error(`${file}:${line}: old browser reference ${JSON.stringify(forbidden[0])}`);
+    // The adapted text isn't kept, so show where the reference sits.
+    const context = lines.slice(Math.max(0, line - 4), line + 1).map((entry) => `  | ${entry.slice(0, 160)}`).join("\n");
+    throw new Error(`${file}:${line}: old browser reference ${JSON.stringify(forbidden[0])}\n${context}`);
   }
   return text;
 }
