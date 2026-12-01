@@ -69,15 +69,6 @@ The installer replaces only files it generated; your own commands and ignore
 rules are left alone. If an install is interrupted,
 `bun run local-gstack install --recover` rolls it back or finishes it.
 
-Upgrading from 0.2.x is a one-time manual step, since those versions don't
-have the upgrade command:
-
-```sh
-bun remove local-gstack
-bun add --dev --exact https://github.com/joewinger/local-gstack/releases/download/v0.3.1/local-gstack-0.3.1.tgz
-bun run local-gstack install --update
-```
-
 ## What's different from upstream
 
 - **Browser:** OpenCode Browse only. There's no `$B` binary, Aside or bundled

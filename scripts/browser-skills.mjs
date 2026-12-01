@@ -144,9 +144,6 @@ local-gstack, usually the repo root.
   without asking again, then go to "Step 3: Show what's new". If it says the
   repo is already on the latest release, say so.
 
-If it reports unknown arguments, node_modules holds an older local-gstack than
-the repo pins: run \`bun install --frozen-lockfile\` and try again.
-
 ## Inline upgrade flow
 
 Skill preambles send you here when the update check prints
