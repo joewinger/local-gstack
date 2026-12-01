@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
-import { compareVersions, findRelease, releaseSource, releaseVersion } from "./releases.mjs";
+import { compareVersions, findRelease, releaseNotes, releaseSource, releaseVersion } from "./releases.mjs";
 
 const fields = ["devDependencies", "dependencies", "optionalDependencies"];
 const statePath = ".gstack/local-gstack";
@@ -57,6 +57,10 @@ function run(command, args, cwd) {
 }
 
 // Install with the package node_modules now holds, which may be newer than this code.
+// Every release keeps `install` and `install --update`, the version field of
+// local-gstack.lock.json and .local-gstack.json, and the files in
+// .gstack/local-gstack/ working, because older releases' copies of this file and
+// of the update check rely on them. CI upgrades from published releases to prove it.
 function runInstaller(manifest, root, expected, args) {
   const installer = findUp(manifest.dir, root, ["node_modules/local-gstack/bin/local-gstack.mjs"]);
   const installed = installer && version(join(dirname(installer), "../package.json"));
@@ -125,6 +129,7 @@ export async function upgrade(root, packageJson, { check, to }) {
   const files = changedFiles(root, [...saved.map(([path]) => path), join(root, "local-gstack.lock.json"), join(root, ".gitignore")]);
   console.log(output);
   console.log(`${newer ? "Upgraded" : "Moved"} local-gstack v${pinned} → v${release.version}: ${release.page}`);
-  if (release.notes) console.log(`\n${release.notes}\n`);
+  const notes = newer ? await releaseNotes(source, pinned, release.version) : "";
+  console.log(notes ? `\nRelease notes:\n\n${notes}\n` : `Release notes: ${release.page}`);
   console.log(`Commit these files so teammates get the same version: ${files.join(", ")}`);
 }

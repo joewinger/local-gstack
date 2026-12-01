@@ -1,5 +1,8 @@
 // Where local-gstack releases are published and how to look one up. Shared by
 // the installer's upgrade command and the runtime's skill-start update check.
+// Every installed release keeps using its own copy of this file to find newer
+// ones, so it relies only on GitHub's plain release URLs, which have no API
+// rate limit. The API is a fallback, and the source of release notes.
 export const releaseVersion = /^\d+\.\d+\.\d+$/;
 
 export function releaseSource(repository) {
@@ -15,44 +18,64 @@ export function compareVersions(a, b) {
   return 0;
 }
 
-// LOCAL_GSTACK_RELEASES_BASE points both lookups at a test server.
+// LOCAL_GSTACK_RELEASES_BASE stands in for https://github.com in tests, with
+// the API under /api/v3 as on GitHub Enterprise.
 function endpoints(source) {
   const base = process.env.LOCAL_GSTACK_RELEASES_BASE;
-  return base
-    ? { api: `${base}/api/releases`, download: `${base}/download`, page: `${base}/tag` }
-    : {
-      api: `https://api.github.com/repos/${source}/releases`,
-      download: `https://github.com/${source}/releases/download`,
-      page: `https://github.com/${source}/releases/tag`,
-    };
+  return {
+    web: `${base ?? "https://github.com"}/${source}/releases`,
+    api: base ? `${base}/api/v3/repos/${source}/releases` : `https://api.github.com/repos/${source}/releases`,
+  };
 }
 
-// The latest published release, or an exact one. The tarball URL is built
-// from the tag rather than taken from the response.
-export async function findRelease(source, version, timeoutMs = 15_000) {
-  const { api, download, page } = endpoints(source);
-  const response = await fetch(version ? `${api}/tags/v${version}` : `${api}/latest`, {
+function request(url, timeoutMs, method = "GET") {
+  return fetch(url, {
+    method,
+    redirect: "manual",
     headers: { accept: "application/vnd.github+json", "user-agent": "local-gstack" },
     signal: AbortSignal.timeout(timeoutMs),
   });
-  if (response.status === 404) {
-    throw new Error(version ? `local-gstack v${version} is not a published release.` : "No published local-gstack release was found.");
-  }
+}
+
+async function apiRelease(api, suffix, timeoutMs) {
+  const response = await request(api + suffix, timeoutMs);
   if (!response.ok) throw new Error(`The release lookup failed: HTTP ${response.status}.`);
-  const release = await response.json();
-  const found = typeof release?.tag_name === "string" ? release.tag_name.replace(/^v/, "") : "";
-  if (!releaseVersion.test(found) || release.tag_name !== `v${found}` || (version && found !== version)) {
-    throw new Error("The release lookup returned an unexpected tag.");
+  return response.json();
+}
+
+// releases/latest redirects to the newest published release's tag page.
+export async function latestVersion(source, timeoutMs = 15_000) {
+  const { web, api } = endpoints(source);
+  const response = await request(`${web}/latest`, timeoutMs, "HEAD");
+  let version = response.headers.get("location")?.match(/\/releases\/tag\/v(\d+\.\d+\.\d+)$/)?.[1];
+  if (!version && response.status !== 404) {
+    version = (await apiRelease(api, "/latest", timeoutMs).catch(() => null))?.tag_name?.match(/^v(\d+\.\d+\.\d+)$/)?.[1];
   }
-  if (release.draft || release.prerelease) throw new Error(`local-gstack v${found} is not a published release.`);
-  const asset = `local-gstack-${found}.tgz`;
-  if (!Array.isArray(release.assets) || !release.assets.some((item) => item?.name === asset)) {
-    throw new Error(`Release v${found} has no ${asset} attached.`);
-  }
-  return {
-    version: found,
-    url: `${download}/v${found}/${asset}`,
-    page: `${page}/v${found}`,
-    notes: typeof release.body === "string" ? release.body.trim() : "",
-  };
+  if (!version) throw new Error("No published local-gstack release was found.");
+  return version;
+}
+
+// A published release, the latest unless `version` is given: its tarball URL
+// and release page.
+export async function findRelease(source, version, timeoutMs = 15_000) {
+  const { web } = endpoints(source);
+  const found = version ?? await latestVersion(source, timeoutMs);
+  const url = `${web}/download/v${found}/local-gstack-${found}.tgz`;
+  const asset = await request(url, timeoutMs, "HEAD");
+  if (asset.status === 404) throw new Error(`local-gstack v${found} is not a published release.`);
+  if (asset.status >= 400) throw new Error(`The release download check failed: HTTP ${asset.status}.`);
+  return { version: found, url, page: `${web}/tag/v${found}` };
+}
+
+// The notes of every release after `from` up to `to`, newest first, or "" if
+// GitHub's API doesn't answer.
+export async function releaseNotes(source, from, to, timeoutMs = 15_000) {
+  const releases = await apiRelease(endpoints(source).api, "?per_page=100", timeoutMs).catch(() => []);
+  return (Array.isArray(releases) ? releases : [])
+    .map((release) => ({ ...release, version: release?.tag_name?.match(/^v(\d+\.\d+\.\d+)$/)?.[1] }))
+    .filter(({ version, draft, prerelease, body }) => version && !draft && !prerelease && typeof body === "string" &&
+      compareVersions(version, from) > 0 && compareVersions(version, to) <= 0)
+    .sort((a, b) => compareVersions(b.version, a.version))
+    .map(({ version, body }) => `# local-gstack v${version}\n\n${body.trim()}`)
+    .join("\n\n");
 }

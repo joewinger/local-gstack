@@ -122,11 +122,29 @@ bun pm pack
 
 Twice a week, a workflow checks for a new stable gstack release. When it finds
 one, it bumps the patch version and runs the build, tests and a packed install
-on macOS and Linux. If those pass, it opens a PR. Merging it releases: when
-`package.json` on `main` has a version with no release yet, a workflow runs
-the same checks, packs the tarball and publishes `v<version>`, and repos see
-it at their next skill start. Releases are immutable, and the installer checks
-each bundle against its recorded checksum.
+on macOS and Linux. If those pass, it opens a PR and closes any older update
+PR, so there's only one to merge. If they fail, usually because upstream
+changed text a patch matches, it opens an issue that links the failing run.
+The next successful run closes that issue.
+
+Merging releases: when `package.json` on `main` has a version with no release
+yet, a workflow runs the same checks, packs the tarball and publishes
+`v<version>`. Repos see it at their next skill start. The release notes are the
+version's `CHANGELOG.md` section, if any, followed by the notes of every
+upstream gstack release since the previous release. To release by hand, run
+`bun scripts/set-version.mjs X.Y.Z`, which also updates the install commands
+above, and merge to `main`.
+
+Every check also upgrades the candidate from published releases, using their
+own upgrade code: the first release with `local-gstack upgrade` (0.3.0) and the
+latest one. So a change that would strand repos on an old release fails CI.
+Releases are immutable, and the installer checks each bundle against its
+recorded checksum.
+
+GitHub pauses scheduled workflows in public repos after 60 days without
+activity, and emails a warning first. Merging update PRs counts as activity.
+If the update workflow is ever paused, re-enable it in the Actions tab or run
+`gh workflow enable upstream.yml`.
 
 gstack is MIT-licensed by Garry Tan. Its license is included in the package
 and installed bundle.

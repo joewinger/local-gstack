@@ -11,6 +11,11 @@ permissions:
 concurrency:
   group: upstream-release
 
+env:
+  # A failed run opens (or comments on) one issue with this title; the next
+  # successful run closes it.
+  FAILURE_TITLE: Updating to the latest gstack release failed
+
 jobs:
   discover:
     runs-on: ubuntu-latest
@@ -68,6 +73,9 @@ jobs:
       - uses: actions/checkout@v6
         with:
           ref: ${{ needs.discover.outputs.base }}
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
       - name: Push candidate and open pull request
         env:
           GH_TOKEN: ${{ github.token }}
@@ -84,21 +92,61 @@ jobs:
             exit 0
           fi
           jq -n --arg tag "$TAG" --arg commit "$COMMIT" '{tag: $tag, commit: $commit}' > upstream.json
-          jq --arg version "$VERSION" '.version = $version' package.json > package.next.json
-          mv package.next.json package.json
+          bun scripts/set-version.mjs "$VERSION"
           if git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null; then
             git fetch origin "$BRANCH"
-            git show FETCH_HEAD:upstream.json | cmp upstream.json -
-            git show FETCH_HEAD:package.json | cmp package.json -
+            for file in upstream.json package.json README.md; do
+              git show "FETCH_HEAD:$file" | cmp "$file" -
+            done
           else
             git config user.name 'github-actions[bot]'
             git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
             git switch -c "$BRANCH"
-            git add upstream.json package.json
+            git add upstream.json package.json README.md
             git diff --cached --check
             git commit -m "chore: update gstack to $TAG"
             git push origin "$BRANCH"
           fi
           gh workflow run check.yml --ref "$BRANCH"
-          gh pr create --base "$BASE_BRANCH" --head "$BRANCH" --title "Update gstack to $TAG" \
-            --body "Build, tests and packaged installs passed on macOS and Linux. Upstream: https://github.com/garrytan/gstack/releases/tag/$TAG. Merging publishes local-gstack v$VERSION, which repos pick up through /gstack-upgrade."
+          pr=$(gh pr create --base "$BASE_BRANCH" --head "$BRANCH" --title "Update gstack to $TAG" \
+            --body "Build, tests and packaged installs passed on macOS and Linux. Upstream: https://github.com/garrytan/gstack/releases/tag/$TAG. Merging publishes local-gstack v$VERSION, which repos pick up through /gstack-upgrade.")
+          # Only the newest update stays open, so there's one PR to merge.
+          gh pr list --state open --json number,headRefName \
+            --jq ".[] | select(.headRefName | startswith(\"upstream/\")) | select(.headRefName != \"$BRANCH\") | .number" |
+            while read -r older; do
+              gh pr close "$older" --delete-branch --comment "Superseded by $pr."
+            done
+
+  report:
+    needs: [discover, verify, propose]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Report a failure, or close the issue after a success
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.discover.outputs.tag }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          FAILED: ${{ contains(needs.*.result, 'failure') }}
+          CANCELLED: ${{ contains(needs.*.result, 'cancelled') }}
+        run: |
+          set -euo pipefail
+          issue=$(gh issue list --state open --limit 100 --json number,title \
+            --jq "[.[] | select(.title == \"$FAILURE_TITLE\") | .number][0] // empty")
+          if [[ "$FAILED" != true ]]; then
+            if [[ "$CANCELLED" != true && -n "$issue" ]]; then
+              gh issue close "$issue" --comment "Fixed: $RUN_URL succeeded."
+            fi
+            exit 0
+          fi
+          body="Updating to gstack ${TAG:-(release not found)} failed, so repos won't be offered it until this is fixed: $RUN_URL
+
+          Usually upstream changed text that one of the patches in \`scripts/\` or \`overlays/\` matches, and the build log names the patch. Fix it on \`main\`; the next scheduled run (or a manual run of this workflow) retries and closes this issue."
+          if [[ -n "$issue" ]]; then
+            gh issue comment "$issue" --body "$body"
+          else
+            gh issue create --title "$FAILURE_TITLE" --body "$body"
+          fi

@@ -42,10 +42,29 @@ jobs:
         run: |
           jq -n --arg tag "$UPSTREAM_TAG" --arg commit "$UPSTREAM_COMMIT" \
             '{tag: $tag, commit: $commit}' > upstream.json
-          jq --arg version "$PACKAGE_VERSION" '.version = $version' package.json > package.next.json
-          mv package.next.json package.json
+          bun scripts/set-version.mjs "$PACKAGE_VERSION"
       - run: bun run build
       - run: bun test
+      # Repos keep running the release they installed, including its upgrade
+      # code, so this build must be reachable from the first release that has
+      # `local-gstack upgrade` and from the latest release.
+      - name: Upgrade to this build from published releases
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          first=0.3.0
+          repo=$(jq -r .repository.url package.json | sed -E 's#^.*github\.com[/:]##; s#\.git$##')
+          latest=$(gh release view --repo "$repo" --json tagName --jq .tagName 2>/dev/null || true)
+          for from in $(printf '%s\n' "$first" "${latest#v}" | sed '/^$/d' | sort -uV); do
+            [[ $(printf '%s\n' "$first" "$from" | sort -V | head -1) == "$first" ]] || continue
+            if ! gh release view "v$from" --repo "$repo" >/dev/null 2>&1; then
+              echo "::notice::local-gstack v$from isn't published yet; skipping the upgrade from it."
+              continue
+            fi
+            LOCAL_GSTACK_UPGRADE_FROM=$from bun test test/upgrade.test.mjs
+          done
       - run: bun pm pack
       - name: Install the packed release in a clean project
         shell: bash

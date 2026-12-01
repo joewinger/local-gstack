@@ -4,32 +4,21 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { releaseSource } from "../bin/releases.mjs";
 
-// Two releases of this build, served by a local stand-in for GitHub.
+// A repo moves between releases published on a local stand-in for GitHub. The
+// newer release is this checkout's build. The older one is too, unless
+// LOCAL_GSTACK_UPGRADE_FROM=X.Y.Z names a published release: then the repo
+// starts on that release's own code, which must still find and install this one.
+// Assertions that may run against an older release check behavior and the
+// update-check protocol, not wording.
 const source = fileURLToPath(new URL("..", import.meta.url));
-const [older, newer, missing] = ["0.90.0", "0.90.1", "0.90.2"];
+const repo = releaseSource(JSON.parse(readFileSync(join(source, "package.json"), "utf8")).repository);
+const from = process.env.LOCAL_GSTACK_UPGRADE_FROM;
+const [older, newer, broken] = [from ?? "99.0.0", "99.0.1", "99.0.2"];
 let root, server, base, project, env, releases, beforeUpgrade;
 // What a repo commits after an upgrade.
 const tracked = ["package.json", "bun.lock", "local-gstack.lock.json", ".gitignore"];
-
-const serverCode = `
-import { appendFileSync, existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-const dir = process.argv[2];
-const release = (version) => ({ tag_name: "v" + version, draft: false, prerelease: false,
-  assets: [{ name: "local-gstack-" + version + ".tgz" }], body: "Notes for " + version + "." });
-const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(request) {
-  const { pathname } = new URL(request.url);
-  if (pathname.startsWith("/api/")) appendFileSync(join(dir, "api.log"), pathname + "\\n");
-  if (pathname === "/api/releases/latest") return Response.json(release(readFileSync(join(dir, "latest"), "utf8").trim()));
-  let match = pathname.match(/^\\/api\\/releases\\/tags\\/v(\\d+\\.\\d+\\.\\d+)$/);
-  if (match) return Response.json(release(match[1]));
-  match = pathname.match(/^\\/download\\/v[\\d.]+\\/(local-gstack-[\\d.]+\\.tgz)$/);
-  if (match && existsSync(join(dir, match[1]))) return new Response(Bun.file(join(dir, match[1])));
-  return new Response("not found", { status: 404 });
-} });
-console.log(server.port);
-`;
 
 function run(args, options = {}) {
   const result = spawnSync(args[0], args.slice(1), { cwd: project, env, encoding: "utf8", ...options });
@@ -39,8 +28,9 @@ const bun = (...args) => run([process.execPath, ...args]);
 const updateCheck = () => run([join(project, ".opencode/skills/local-gstack/.runtime/bin/gstack-update-check")]);
 const state = (...parts) => join(project, ".gstack/local-gstack", ...parts);
 const versionOf = (path) => JSON.parse(readFileSync(join(project, path), "utf8")).version;
-const apiCalls = () => existsSync(join(releases, "api.log")) ? readFileSync(join(releases, "api.log"), "utf8").split("\n").length - 1 : 0;
+const lookups = () => existsSync(join(releases, "lookups.log")) ? readFileSync(join(releases, "lookups.log"), "utf8").split("\n").length - 1 : 0;
 const setLatest = (version) => writeFileSync(join(releases, "latest"), version);
+const tarball = (version) => `${base}/${repo}/releases/download/v${version}/local-gstack-${version}.tgz`;
 
 function pack(version) {
   const copy = join(root, `package-${version}`);
@@ -60,11 +50,17 @@ beforeAll(async () => {
   project = join(root, "project with spaces");
   mkdirSync(releases);
   mkdirSync(project);
-  pack(older);
+  if (from) {
+    const published = await fetch(`https://github.com/${repo}/releases/download/v${from}/local-gstack-${from}.tgz`);
+    if (!published.ok) throw new Error(`Can't download local-gstack v${from}: HTTP ${published.status}`);
+    writeFileSync(join(releases, `local-gstack-${from}.tgz`), new Uint8Array(await published.arrayBuffer()));
+  } else {
+    pack(older);
+  }
   pack(newer);
+  writeFileSync(join(releases, `local-gstack-${broken}.tgz`), "not a tarball\n");
   setLatest(older);
-  writeFileSync(join(root, "server.mjs"), serverCode);
-  server = Bun.spawn([process.execPath, "--no-env-file", join(root, "server.mjs"), releases], { stdout: "pipe" });
+  server = Bun.spawn([process.execPath, "--no-env-file", join(source, "test/release-server.mjs"), releases], { stdout: "pipe" });
   const reader = server.stdout.getReader();
   const { value } = await reader.read();
   reader.releaseLock();
@@ -85,8 +81,9 @@ beforeAll(async () => {
   };
   expect(run(["git", "init", "-q"]).code).toBe(0);
   writeFileSync(join(project, "package.json"), '{\n  "name": "fixture",\n  "private": true\n}\n');
-  expect(bun("add", "--dev", "--exact", `${base}/download/v${older}/local-gstack-${older}.tgz`)).toMatchObject({ code: 0 });
+  expect(bun("add", "--dev", "--exact", tarball(older))).toMatchObject({ code: 0 });
   expect(bun("run", "local-gstack")).toMatchObject({ code: 0 });
+  expect(versionOf(".opencode/skills/local-gstack/.local-gstack.json")).toBe(older);
 }, 180_000);
 
 afterAll(() => {
@@ -100,9 +97,9 @@ test("skill start reports a new release once an hour and honors snooze and opt-o
   expect(updateCheck().out).toBe("");
   rmSync(state("last-update-check"));
   expect(updateCheck().out).toBe(`UPGRADE_AVAILABLE ${older} ${newer}`);
-  const calls = apiCalls();
+  const calls = lookups();
   expect(updateCheck().out).toBe(`UPGRADE_AVAILABLE ${older} ${newer}`);
-  expect(apiCalls()).toBe(calls);
+  expect(lookups()).toBe(calls);
 
   writeFileSync(state("update-snoozed"), `${newer} 1 ${Math.floor(Date.now() / 1000)}\n`);
   expect(updateCheck().out).toBe("");
@@ -118,7 +115,7 @@ test("skill start reports a new release once an hour and honors snooze and opt-o
   const start = run([join(project, ".opencode/skills/local-gstack/.runtime/bin/gstack-skill-start"), "--skill", "review"],
     { env: { ...env, GSTACK_SESSION_KIND: "interactive" } });
   expect(start.out).toContain(`UPGRADE_AVAILABLE ${older} ${newer}`);
-  const flow = start.out.match(/read `([^`]+\/gstack-upgrade\/SKILL\.md)` and follow its "Inline upgrade flow"/)?.[1];
+  const flow = start.out.match(/`([^`]+\/gstack-upgrade\/SKILL\.md)`/)?.[1];
   expect(flow).toBeDefined();
   expect(readFileSync(flow, "utf8")).toContain("## Inline upgrade flow");
   expect(readFileSync(flow, "utf8")).toContain("## Repo pin changed");
@@ -133,13 +130,12 @@ test("upgrade --check changes nothing; upgrade moves the pin and installs it", (
 
   beforeUpgrade = tracked.map((file) => readFileSync(join(project, file)));
   const upgrade = bun("run", "local-gstack", "upgrade");
-  expect(upgrade.code).toBe(0);
-  expect(upgrade.out).toContain(`Upgraded local-gstack v${older} → v${newer}`);
+  expect(upgrade).toMatchObject({ code: 0, err: "" });
+  expect(upgrade.out).toContain(`v${newer}`);
   expect(upgrade.out).toContain(`Notes for ${newer}.`);
-  const commit = upgrade.out.match(/^Commit these files so teammates get the same version: (.*)$/m)?.[1].split(", ");
-  expect(commit).toEqual(expect.arrayContaining(["package.json", "bun.lock", "local-gstack.lock.json"]));
+  expect(upgrade.out).toContain("local-gstack.lock.json");
   const manifest = JSON.parse(readFileSync(join(project, "package.json"), "utf8"));
-  expect(manifest.devDependencies["local-gstack"]).toBe(`${base}/download/v${newer}/local-gstack-${newer}.tgz`);
+  expect(manifest.devDependencies["local-gstack"]).toBe(tarball(newer));
   const lock = readFileSync(join(project, "bun.lock"), "utf8");
   expect([...new Set(lock.match(/local-gstack-\d+\.\d+\.\d+\.tgz/g))]).toEqual([`local-gstack-${newer}.tgz`]);
   const frozen = bun("install", "--frozen-lockfile");
@@ -164,22 +160,30 @@ test("a teammate who pulls the upgrade is told to install it, offline", () => {
   expect(versionOf(".opencode/skills/local-gstack/.local-gstack.json")).toBe(older);
 
   tracked.forEach((file, i) => writeFileSync(join(project, file), pulled[i]));
-  const calls = apiCalls();
+  const calls = lookups();
   expect(updateCheck().out).toBe(`LOCAL_GSTACK_OUT_OF_SYNC ${older} ${newer}`);
-  expect(apiCalls()).toBe(calls);
+  expect(lookups()).toBe(calls);
   sync();
   expect(versionOf(".opencode/skills/local-gstack/.local-gstack.json")).toBe(newer);
   expect(updateCheck().out).toBe("");
 }, 120_000);
 
+test("an unpublished version is refused before anything changes", () => {
+  const before = tracked.map((file) => readFileSync(join(project, file)));
+  const upgrade = bun("run", "local-gstack", "upgrade", "--to", "99.0.9");
+  expect(upgrade.code).not.toBe(0);
+  expect(upgrade.err).toContain("v99.0.9 is not a published release");
+  expect(tracked.map((file) => readFileSync(join(project, file)))).toEqual(before);
+});
+
 test("a failed upgrade restores package.json and bun.lock", () => {
-  setLatest(missing);
-  const before = ["package.json", "bun.lock", "local-gstack.lock.json"].map((file) => readFileSync(join(project, file)));
+  setLatest(broken);
+  const before = tracked.map((file) => readFileSync(join(project, file)));
   const upgrade = bun("run", "local-gstack", "upgrade");
   expect(upgrade.code).not.toBe(0);
   expect(upgrade.err).toContain("Restored package.json and bun.lock");
   expect(upgrade.err).toContain(`stays on v${newer}`);
-  expect(["package.json", "bun.lock", "local-gstack.lock.json"].map((file) => readFileSync(join(project, file)))).toEqual(before);
+  expect(tracked.map((file) => readFileSync(join(project, file)))).toEqual(before);
   expect(versionOf(".opencode/skills/local-gstack/.local-gstack.json")).toBe(newer);
   expect(bun("run", "local-gstack", "--version").out).toStartWith(newer);
 }, 120_000);

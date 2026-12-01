@@ -8,7 +8,7 @@
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { compareVersions, findRelease, releaseVersion } from "../bin/releases.mjs";
+import { compareVersions, latestVersion, releaseVersion } from "../bin/releases.mjs";
 
 /* global LOCAL_GSTACK_RELEASES -- replaced by the build with "owner/repo" */
 const bin = import.meta.dir;
@@ -65,7 +65,7 @@ try {
 } catch {}
 if (!(cachedVersion === installed && ageMinutes < (ttlMinutes[kind] ?? 0))) {
   try {
-    const latest = (await findRelease(LOCAL_GSTACK_RELEASES, undefined, 3_000)).version;
+    const latest = await latestVersion(LOCAL_GSTACK_RELEASES, 3_000);
     result = compareVersions(latest, installed) > 0 ? `UPGRADE_AVAILABLE ${installed} ${latest}` : `UP_TO_DATE ${installed}`;
   } catch {
     result = `CHECK_FAILED ${installed}`;

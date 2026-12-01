@@ -210,7 +210,10 @@ repo stays on v{old}, and continue the original skill.
 
 ### Step 3: Show what's new
 
-From the release notes it prints, summarize up to five user-facing changes:
+It prints the notes of every release since v{old}: local-gstack's own
+changes and the upstream gstack releases each one picked up. Summarize the
+five changes that matter most to the user, or show the release link if it
+printed no notes:
 
 \`\`\`
 local-gstack v{new} — upgraded from v{old}!
